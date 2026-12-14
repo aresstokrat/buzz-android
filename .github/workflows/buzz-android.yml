@@ -1,0 +1,58 @@
+name: Buzz Android build
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/buzz-android.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  debug:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    env:
+      UPSTREAM_TAG: mobile-v1.13.0-rc.1
+      UPSTREAM_COMMIT: 02135e00225d2ec4866e0ca36484a78475897301
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          repository: block/buzz-mobile
+          ref: mobile-v1.13.0-rc.1
+          persist-credentials: false
+      - name: Verify source revision
+        run: test "$(git rev-parse HEAD)" = "$UPSTREAM_COMMIT"
+      - uses: cashapp/activate-hermit@8b06fc4d5d6244e2dda86b9fedcfd10510f03483
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install dependencies
+        run: |
+          flutter --version
+          scripts/ci-hermit-retry.sh ./bin/just --version
+          scripts/ci-hermit-retry.sh ./bin/cmake --version
+          flutter pub get
+      - name: Build test APK
+        run: |
+          printf 'appName=Buzz Test\napplicationIdSuffix=.sideload_test\n' > android/AppOverrides.properties
+          flutter build apk --debug --no-pub --build-name=1.13.0 --build-number=1
+      - name: Verify and package APK
+        run: |
+          set -euo pipefail
+          apk=build/app/outputs/flutter-apk/app-debug.apk
+          test -s "$apk"
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK not found}}"
+          apksigner="$(find "$sdk/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -x "$apksigner"
+          "$apksigner" verify --verbose --print-certs "$apk"
+          mkdir -p dist
+          cp "$apk" "dist/buzz-$UPSTREAM_TAG-debug.apk"
+          printf '%s %s\n' "$UPSTREAM_TAG" "$UPSTREAM_COMMIT" > dist/SOURCE.txt
+          (cd dist && sha256sum ./*.apk > SHA256SUMS)
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        with:
+          name: buzz-mobile-v1.13.0-rc.1-test
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
